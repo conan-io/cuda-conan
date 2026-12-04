@@ -1,4 +1,7 @@
 sources:
+  "1.34.0":
+    url: "https://github.com/NVIDIA/cudnn-frontend/archive/refs/tags/v1.34.0.tar.gz"
+    sha256: "d8a61517d3e25fa2938d15f61d542ffe35b2f8f94aec96ebf80b985b42602fbe"
   "1.30.0":
     url: "https://github.com/NVIDIA/cudnn-frontend/archive/refs/tags/v1.30.0.tar.gz"
     sha256: "2e6a28661b91c0f43c2b24809750b480a93975bcf949c9715e540a7ab8575b31"
