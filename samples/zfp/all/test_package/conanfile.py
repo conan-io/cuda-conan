@@ -15,12 +15,18 @@ class TestPackageConan(ConanFile):
     def requirements(self):
         self.requires(self.tested_reference_str)
 
+    @property
+    def _with_cuda(self):
+        return bool(self.dependencies[self.tested_reference_str].options.with_cuda)
+
     def build(self):
         cmake = CMake(self)
-        cmake.configure()
+        cmake.configure(variables={"TEST_CUDA": self._with_cuda})
         cmake.build()
 
     def test(self):
         if can_run(self):
             bin_path = os.path.join(self.cpp.build.bindirs[0], "test_package")
             self.run(bin_path, env="conanrun")
+            if self._with_cuda:
+                self.run(os.path.join(self.cpp.build.bindirs[0], "test_cuda"), env="conanrun")

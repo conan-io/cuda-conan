@@ -1,6 +1,6 @@
 from conan import ConanFile
 from conan.tools.cmake import CMake, CMakeToolchain, cmake_layout
-from conan.tools.files import copy, get, rmdir
+from conan.tools.files import apply_conandata_patches, copy, export_conandata_patches, get, rmdir
 from conan.tools.microsoft import is_msvc
 import os
 
@@ -32,7 +32,7 @@ class ZfpConan(ConanFile):
         "shared": False,
         "fPIC": True,
         "bit_stream_word_size": 64,
-        "with_cuda": False,
+        "with_cuda": True,
         "with_bit_stream_strided": False,
         "with_aligned_alloc": False,
         "with_cache_twoway": False,
@@ -40,6 +40,9 @@ class ZfpConan(ConanFile):
         "with_cache_profile": False,
         "with_openmp": False,
     }
+
+    def export_sources(self):
+        export_conandata_patches(self)
 
     def config_options(self):
         if self.settings.os == "Windows":
@@ -52,20 +55,26 @@ class ZfpConan(ConanFile):
     def layout(self):
         cmake_layout(self, src_folder="src")
 
-    def validate(self):
+    def requirements(self):
         if self.options.with_cuda:
-            self.output.warning("Conan package for CUDA is not available, this package will be used from system.")
+            self.requires("cuda-toolkit/[>=12 <14]")
+
+    def build_requirements(self):
+        if self.options.with_cuda:
+            self.tool_requires("cuda-toolkit/<host_version>")
+
+    def validate(self):
         if self.options.with_openmp:
             self.output.warning("Conan package for OpenMP is not available, this package will be used from system.")
 
     def source(self):
         get(self, **self.conan_data["sources"][self.version], strip_root=True)
+        apply_conandata_patches(self)
 
     def generate(self):
         tc = CMakeToolchain(self)
         tc.variables["BUILD_CFP"] = True
         tc.variables["BUILD_UTILITIES"] = False
-        tc.variables["ZFP_WITH_CUDA"] = self.options.with_cuda
         tc.variables["ZFP_BIT_STREAM_WORD_SIZE"] = self.options.bit_stream_word_size
         tc.variables["ZFP_WITH_BIT_STREAM_STRIDED"] = self.options.with_bit_stream_strided
         tc.variables["ZFP_WITH_ALIGNED_ALLOC"] = self.options.with_aligned_alloc
@@ -118,6 +127,13 @@ class ZfpConan(ConanFile):
 
         if self.settings.os in ["Linux", "FreeBSD"]:
             self.cpp_info.components["_zfp"].system_libs.append("m")
+
+        if self.options.with_cuda:
+            self.cpp_info.components["_zfp"].requires = ["cuda-toolkit::cuda-toolkit"]
+            if not self.options.shared:
+                self.cpp_info.components["_zfp"].set_property("cmake_extra_interface_libs", ["CUDA::cudart"])
+                if self.settings.os == "Linux":
+                    self.cpp_info.components["_zfp"].system_libs.append("stdc++")
 
         # TODO: to remove in conan v2 once cmake_find_package_* generators removed
         self.cpp_info.components["_zfp"].names["cmake_find_package"] = "zfp"

@@ -1,0 +1,76 @@
+Build the CUDA backend with CMake's native CUDA language instead of FindCUDA.
+
+zfp 1.0.1 uses the legacy FindCUDA module (deprecated since CMake 3.10), which
+compiles cuZFP.cu through its own macros and variables. It does not follow the
+standard CMake ones, such as CUDACXX (defined by the cuda-toolkit package) or
+CMAKE_CUDA_ARCHITECTURES (defined in the user profile).
+
+- enable_language(CUDA) replaces find_package(CUDA)
+- cuZFP.cu is added to the zfp target as a regular source instead of using
+  cuda_wrap_srcs, so CMake also takes care of -fPIC and the CUDA runtime
+- CUDA_CUDART_LIBRARY, only defined by FindCUDA, is no longer linked explicitly
+
+Temporary: upstream already does this in its staging branch
+(https://github.com/LLNL/zfp/tree/staging), not released yet. Drop this patch
+when updating to a release that includes it.
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 52ae158..11c154b 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -200,15 +200,7 @@ if(ZFP_WITH_OPENMP AND NOT OpenMP_C_LIBRARIES)
+ endif()
+ 
+ if(ZFP_WITH_CUDA)
+-  # use CUDA_BIN_DIR hint
+-  set(ENV{CUDA_BIN_PATH} ${CUDA_BIN_DIR})
+-  find_package(CUDA)
+-  if(NOT CUDA_FOUND)
+-    message(FATAL_ERROR "ZFP_WITH_CUDA is enabled, but a CUDA installation was not found.")
+-  endif()
+-  if(${CUDA_VERSION_MAJOR} LESS 7)
+-    message(FATAL_ERROR "zfp requires at least CUDA 7.0.")
+-  endif()
++  enable_language(CUDA)
+ endif()
+ 
+ if(NOT (ZFP_BIT_STREAM_WORD_SIZE EQUAL 64))
+diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
+index fd5702e..3585b70 100644
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -1,15 +1,8 @@
+ if(ZFP_WITH_CUDA)
+-  set(CMAKE_CXX_FLAGS_PREVIOUS ${CMAKE_CXX_FLAGS})
+-  set(CMAKE_CXX_FLAGS  "${CMAKE_CXX_FLAGS} -fPIC" )
+-
+-  add_subdirectory(cuda_zfp)
+-  cuda_include_directories(${PROJECT_SOURCE_DIR}/include)
+-  cuda_wrap_srcs(zfp OBJ zfp_cuda_backend_obj cuda_zfp/cuZFP.cu OPTIONS ${CMAKE_CUDA_FLAGS})
+-  set(CMAKE_CXX_FLAGS ${CMAKE_CXX_FLAGS_PREVIOUS})
++  set(zfp_cuda_backend_src cuda_zfp/cuZFP.cu)
+   add_definitions(-DZFP_WITH_CUDA)
+ endif()
+ 
+-
+ set(zfp_source
+   zfp.c
+   bitstream.c
+@@ -24,7 +17,7 @@ set(zfp_source
+   decode4f.c decode4d.c decode4i.c decode4l.c)
+ 
+ add_library(zfp ${zfp_source}
+-                ${zfp_cuda_backend_obj})
++                ${zfp_cuda_backend_src})
+ add_library(zfp::zfp ALIAS zfp)
+ 
+ if(ZFP_WITH_OPENMP)
+@@ -42,7 +35,7 @@ if(WIN32 AND BUILD_SHARED_LIBS)
+ endif()
+ 
+ if(ZFP_WITH_CUDA)
+-  target_link_libraries(zfp PRIVATE ${CUDA_CUDART_LIBRARY} stdc++)
++  target_link_libraries(zfp PRIVATE stdc++)
+ endif()
+ 
+ target_compile_definitions(zfp
