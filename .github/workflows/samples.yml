@@ -14,6 +14,7 @@ on:
           - libtorch
           - onnxruntime
           - llama-cpp
+          - opencv
         default: all
       os:
         description: Which OS(es) to build on
@@ -34,7 +35,7 @@ jobs:
     steps:
       - id: filter
         run: |
-          all='[{"name":"libtorch","version":"2.9.1"},{"name":"onnxruntime","version":"1.24.4"},{"name":"llama-cpp","version":"b6565"}]'
+          all='[{"name":"libtorch","version":"2.9.1","path":"all"},{"name":"onnxruntime","version":"1.24.4","path":"all"},{"name":"llama-cpp","version":"b6565","path":"all"},{"name":"opencv","version":"4.14.0","path":"4.x"}]'
           recipe="${{ github.event.inputs.recipe }}"
           if [ "$recipe" = "all" ]; then
             echo "recipes=$all" >> "$GITHUB_OUTPUT"
@@ -77,4 +78,4 @@ jobs:
         run: conan remote add cuda-conan ./ --index=0 -t local-recipes-index
 
       - name: conan create ${{ matrix.recipe.name }}
-        run: conan create samples/${{ matrix.recipe.name }}/all --version ${{ matrix.recipe.version }} -o *:shared=True --build=missing
+        run: conan create samples/${{ matrix.recipe.name }}/${{ matrix.recipe.path }} --version ${{ matrix.recipe.version }} -o *:shared=True --build=missing

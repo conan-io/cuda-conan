@@ -14,3 +14,7 @@ cuda-toolkit/*:user.cuda-toolkit:stub_driver_runtime=True
 {% endif %}
 
 cuda-samples/*:tools.cmake.cmaketoolchain:generator=Ninja
+
+[options]
+# cudaarithm is off by default, build it so the opencv sample covers a CUDA contrib module
+opencv/*:cudaarithm=True

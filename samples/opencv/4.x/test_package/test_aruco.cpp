@@ -4,6 +4,6 @@
 int main() {
     cv::Mat markerImage;
     auto dictionary = cv::aruco::getPredefinedDictionary(cv::aruco::DICT_6X6_250);
-    cv::aruco::drawMarker(dictionary, 23, 200, markerImage, 1);
+    cv::aruco::generateImageMarker(dictionary, 23, 200, markerImage, 1);
     return 0;
 }

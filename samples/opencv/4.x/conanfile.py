@@ -112,7 +112,6 @@ class OpenCVConan(ConanFile):
         "with_cublas": [True, False],
         "with_cufft": [True, False],
         "with_cudnn": [True, False],
-        "cuda_arch_bin": [None, "ANY"],
         "cpu_baseline": [None, "ANY"],
         "cpu_dispatch": [None, "ANY"],
         "world": [True, False],
@@ -167,11 +166,10 @@ class OpenCVConan(ConanFile):
         "with_ipp": False,
         "with_eigen": True,
         "with_opencl": False,
-        "with_cuda": False,
-        "with_cublas": False,
-        "with_cufft": False,
-        "with_cudnn": False,
-        "cuda_arch_bin": None,
+        "with_cuda": True,
+        "with_cublas": True,
+        "with_cufft": True,
+        "with_cudnn": True,
         "cpu_baseline": None,
         "cpu_dispatch": None,
         "world": False,
@@ -181,7 +179,7 @@ class OpenCVConan(ConanFile):
         "with_protobuf": True,
         "with_vulkan": False,
         "with_openvino": False,
-        "dnn_cuda": False,
+        "dnn_cuda": True,
         # highgui module options
         "with_gtk": False,
         "with_qt": False,
@@ -264,6 +262,17 @@ class OpenCVConan(ConanFile):
     def _has_with_wayland_option(self):
         return self.settings.os in ["Linux", "FreeBSD"]
 
+    @property
+    def _cuda_toolkit_version(self):
+        # Also covers [platform_requires], which dependencies.host leaves out
+        for require, dependency in self.dependencies.items():
+            if dependency.ref.name == "cuda-toolkit" and not require.build:
+                return Version(dependency.ref.version)
+
+    @property
+    def _uses_cudnn(self):
+        return bool(self.options.get_safe("with_cudnn") and self.options.get_safe("dnn_cuda"))
+
     def export_sources(self):
         export_conandata_patches(self)
 
@@ -307,6 +316,10 @@ class OpenCVConan(ConanFile):
             # Use Wayland by default, but fallback to GTK for old OpenCV versions.
             if not self._has_with_wayland_option:
                 self.options.with_gtk = True
+
+        if self.settings.os == "Windows" and self.settings.arch == "armv8":
+            # There are no cuDNN binaries for this platform
+            self.options.dnn_cuda = False
 
         if is_msvc(self) and self.settings.arch == "armv8":
             # See https://github.com/opencv/opencv/issues/25052
@@ -458,11 +471,13 @@ class OpenCVConan(ConanFile):
                 "frameworks": [
                     (self.settings.os == "Macos" and self.options.get_safe("with_opencl"), ["OpenCL"]),
                 ],
+                "cuda_libs": ["cudart"],
             },
             "dnn": {
                 "is_built": self.options.dnn,
                 "mandatory_options": ["imgproc"],
                 "requires": ["opencv_core", "opencv_imgproc"] + protobuf() + vulkan() + ipp() + openvino(),
+                "cuda_libs": ["cudart", "cublas", "cublasLt"] if self.options.get_safe("dnn_cuda") else [],
             },
             "features2d": {
                 "is_built": self.options.features2d,
@@ -520,6 +535,7 @@ class OpenCVConan(ConanFile):
                 "is_built": self.options.photo,
                 "mandatory_options": ["imgproc"],
                 "requires": ["opencv_imgproc"] + opencv_cudaarithm() + opencv_cudaimgproc() + ipp(),
+                "cuda_libs": ["cudart"],
             },
             "stitching": {
                 "is_built": self.options.stitching,
@@ -527,6 +543,7 @@ class OpenCVConan(ConanFile):
                 "requires": ["opencv_calib3d", "opencv_features2d", "opencv_flann", "opencv_imgproc"] +
                             opencv_xfeatures2d() + opencv_cudaarithm() + opencv_cudawarping() +
                             opencv_cudafeatures2d() + opencv_cudalegacy() + opencv_cudaimgproc() + eigen() + ipp(),
+                "cuda_libs": ["cudart"],
             },
             "video": {
                 "is_built": self.options.video,
@@ -575,63 +592,77 @@ class OpenCVConan(ConanFile):
                 "is_built": self.options.cudaarithm,
                 "mandatory_options": ["with_cuda"],
                 "requires": ["opencv_core", "opencv_cudev"] + ipp(),
+                "cuda_libs": ["cudart", "nppial", "nppc", "nppitc", "nppig", "nppist", "nppidei"]
+                           + (["cublas", "cublasLt"] if self.options.get_safe("with_cublas") else [])
+                           + (["cufft"] if self.options.get_safe("with_cufft") else []),
             },
             "cudabgsegm": {
                 "is_built": self.options.cudabgsegm,
                 "mandatory_options": ["with_cuda", "video"],
                 "requires": ["opencv_video"] + ipp(),
+                "cuda_libs": ["cudart"]
             },
             "cudacodec": {
                 "is_built": self.options.cudacodec,
                 "mandatory_options": ["with_cuda", "videoio"],
                 "requires": ["opencv_core", "opencv_videoio"] + ipp(),
+                "cuda_libs": ["cudart", "cuda_driver"]
             },
             "cudafeatures2d": {
                 "is_built": self.options.cudafeatures2d,
                 "mandatory_options": ["with_cuda", "features2d", "cudafilters", "cudawarping"],
                 "requires": ["opencv_features2d", "opencv_cudafilters", "opencv_cudawarping"] + ipp(),
+                "cuda_libs": ["cudart"]
             },
             "cudafilters": {
                 "is_built": self.options.cudafilters,
                 "mandatory_options": ["with_cuda", "imgproc", "cudaarithm"],
                 "requires": ["opencv_imgproc", "opencv_cudaarithm"] + ipp(),
+                "cuda_libs": ["cudart", "nppif", "nppim"]
             },
             "cudaimgproc": {
                 "is_built": self.options.cudaimgproc,
                 "mandatory_options": ["with_cuda", "imgproc"],
                 "requires": ["opencv_imgproc", "opencv_cudev"] + opencv_cudaarithm() + opencv_cudafilters() + ipp(),
+                "cuda_libs": ["cudart", "nppial", "nppist", "nppicc", "nppidei"]
             },
             "cudalegacy": {
                 "is_built": self.options.cudalegacy,
                 "mandatory_options": ["with_cuda", "video"],
                 "requires": ["opencv_core", "opencv_video"] + opencv_calib3d() + opencv_imgproc() + opencv_objdetect() +
                             opencv_cudaarithm() + opencv_cudafilters() + opencv_cudaimgproc() + ipp(),
+                "cuda_libs": ["cudart"]
             },
             "cudaobjdetect": {
                 "is_built": self.options.cudaobjdetect,
                 "mandatory_options": ["with_cuda", "objdetect", "cudaarithm", "cudawarping"],
                 "requires": ["opencv_objdetect", "opencv_cudaarithm", "opencv_cudawarping"] + opencv_cudalegacy() + ipp(),
+                "cuda_libs": ["cudart"]
             },
             "cudaoptflow": {
                 "is_built": self.options.cudaoptflow,
                 "mandatory_options": ["with_cuda", "video", "cudaarithm", "cudaimgproc", "cudawarping", "optflow"],
                 "requires": ["opencv_video", "opencv_cudaarithm", "opencv_cudaimgproc", "opencv_cudawarping",
                              "opencv_optflow"] + opencv_cudalegacy() + ipp(),
+                "cuda_libs": ["cudart"]
             },
             "cudastereo": {
                 "is_built": self.options.cudastereo,
                 "mandatory_options": ["with_cuda", "calib3d"],
                 "requires": ["opencv_calib3d", "opencv_cudev"] + ipp(),
+                "cuda_libs": ["cudart"]
             },
             "cudawarping": {
                 "is_built": self.options.cudawarping,
                 "mandatory_options": ["with_cuda", "imgproc"],
                 "requires": ["opencv_core", "opencv_imgproc", "opencv_cudev"] + ipp(),
+                "cuda_libs": ["cudart", "nppial", "nppig"]
             },
             "cudev": {
                 "is_built": self.options.with_cuda,
                 "no_option": True,
                 "requires": ipp(),
+                # cudev does not have a direct dependency on cuda-toolkit
             },
             "cvv": {
                 "is_built": self.options.cvv,
@@ -776,6 +807,7 @@ class OpenCVConan(ConanFile):
                 "requires": ["opencv_imgproc", "opencv_video", "opencv_optflow"] + opencv_videoio() + ipp() +
                             opencv_cudaarithm() + opencv_cudafilters() + opencv_cudawarping() + opencv_cudaimgproc() +
                             opencv_cudaoptflow() + opencv_cudacodec(),
+                "cuda_libs": ["cudart"]
             },
             "surface_matching": {
                 "is_built": self.options.surface_matching,
@@ -798,6 +830,7 @@ class OpenCVConan(ConanFile):
                 "mandatory_options": ["calib3d", "features2d", "imgproc", "photo", "video"],
                 "requires": ["opencv_calib3d", "opencv_features2d", "opencv_imgproc", "opencv_photo", "opencv_video"] +
                             opencv_videoio() + ipp() + opencv_cudawarping() + opencv_cudaoptflow(),
+                "cuda_libs": ["cudart"],
             },
             "viz": {
                 "is_built": self.options.viz,
@@ -812,6 +845,7 @@ class OpenCVConan(ConanFile):
                 "is_built": self.options.xfeatures2d,
                 "mandatory_options": ["calib3d", "features2d", "imgproc"],
                 "requires": ["opencv_core", "opencv_calib3d", "opencv_features2d", "opencv_imgproc"] + ipp() + opencv_cudaarithm(),
+                "cuda_libs": ["cudart"],
             },
             "ximgproc": {
                 "is_built": self.options.ximgproc,
@@ -1018,7 +1052,6 @@ class OpenCVConan(ConanFile):
             self.options.rm_safe("with_cudnn")
             self.options.rm_safe("with_cufft")
             self.options.rm_safe("dnn_cuda")
-            self.options.rm_safe("cuda_arch_bin")
         if not self.options.text:
             self.options.rm_safe("with_tesseract")
 
@@ -1027,6 +1060,9 @@ class OpenCVConan(ConanFile):
                 self.options["jasper"].with_libjpeg = self.options.with_jpeg
             if self.options.get_safe("with_tiff"):
                 self.options["libtiff"].jpeg = self.options.with_jpeg
+
+        if self.settings.os == "Linux" and self._uses_cudnn:
+            self.options["zlib/*"].shared = True
 
     def layout(self):
         cmake_layout(self, src_folder="src")
@@ -1108,6 +1144,15 @@ class OpenCVConan(ConanFile):
         if self.options.get_safe("with_tesseract"):
             self.requires("tesseract/5.5.2")
 
+        if self.options.with_cuda:
+            # This libraries could be replaced by system libs using:
+            # [platform_requires]
+            # cuda-toolkit/<version>
+            # cudnn/<version>
+            self.requires("cuda-toolkit/[>=12 <14]")
+            if self._uses_cudnn:
+                self.requires("cudnn/[>=9.0 <10]")
+
     def package_id(self):
         # deprecated options
         del self.info.options.contrib
@@ -1156,6 +1201,13 @@ class OpenCVConan(ConanFile):
         if self.options.get_safe("dnn_cuda") and \
             (not self.options.with_cuda or not self.options.with_cublas or not self.options.with_cudnn):
             raise ConanInvalidConfiguration("with_cublas and with_cudnn must be enabled for dnn_cuda")
+        if self.options.with_cuda and self.settings.os == "Windows" and self.settings.compiler != "msvc":
+            raise ConanInvalidConfiguration("OpenCV only builds CUDA with msvc on Windows, use -o opencv/*:with_cuda=False")
+        if self._uses_cudnn and self.settings.arch == "armv8":
+            if self.settings.os == "Windows" or self._cuda_toolkit_version < "13":
+                raise ConanInvalidConfiguration("cuDNN is not available for this platform, use -o opencv/*:dnn_cuda=False")
+        if self.settings.os == "Linux" and self._uses_cudnn and not self.dependencies["zlib"].options.shared:
+            raise ConanInvalidConfiguration("cuDNN requires zlib to be shared, use -o zlib/*:shared=True")
         if self.options.with_ipp == "opencv-icv" and \
            not (self.settings.arch in ["x86", "x86_64"] and self.settings.os in ["Linux", "Macos", "Windows"]):
             raise ConanInvalidConfiguration(f"opencv-icv is not available for {self.settings.os}/{self.settings.arch}")
@@ -1174,6 +1226,11 @@ class OpenCVConan(ConanFile):
                 self.tool_requires("wayland/<host_version>")
             if not self.conf.get("tools.gnu:pkg_config", check_type=str):
                 self.tool_requires("pkgconf/2.1.0")
+        if self.options.with_cuda:
+            # Could be replaced by system libs using:
+            # [platform_tool_requires]
+            # cuda-toolkit/<version>
+            self.tool_requires("cuda-toolkit/<host_version>")
 
     def source(self):
         get(self, **self.conan_data["sources"][self.version][0], strip_root=True)
@@ -1263,7 +1320,7 @@ class OpenCVConan(ConanFile):
         for module in OPENCV_EXTRA_MODULES_OPTIONS:
             if not self.options.get_safe(module):
                 rmdir(self, os.path.join(self._extra_modules_folder, module))
-        for module in ["cnn_3dobj", "julia", "matlab"]:
+        for module in ["cnn_3dobj", "julia", "matlab", "signal"]:
             rmdir(self, os.path.join(self._extra_modules_folder, module))
 
         ## Fix Freetype discovery logic in freetype extra module
@@ -1470,11 +1527,10 @@ class OpenCVConan(ConanFile):
         if self.options.with_cuda:
             # This allows compilation on older GCC/NVCC, otherwise build errors.
             tc.variables["CUDA_NVCC_FLAGS"] = "--expt-relaxed-constexpr"
-            if self.options.cuda_arch_bin:
-                tc.variables["CUDA_ARCH_BIN"] = self.options.cuda_arch_bin
+            tc.variables["ENABLE_CUDA_FIRST_CLASS_LANGUAGE"] = True
         tc.variables["WITH_CUBLAS"] = self.options.get_safe("with_cublas", False)
         tc.variables["WITH_CUFFT"] = self.options.get_safe("with_cufft", False)
-        tc.variables["WITH_CUDNN"] = self.options.get_safe("with_cudnn", False)
+        tc.variables["WITH_CUDNN"] = self._uses_cudnn
 
         tc.variables["ENABLE_PIC"] = self.options.get_safe("fPIC", True)
         tc.variables["ENABLE_CCACHE"] = False
@@ -1601,6 +1657,8 @@ class OpenCVConan(ConanFile):
                     continue
                 cmake_target = self._cmake_target(module)
                 conan_component = cmake_target
+                # Allow this recipe to be used with CMakeConfigDeps. CMakeConfigDeps expects the library to has the same name of the component
+                self.cpp_info.components[conan_component].set_property("cmake_components", [module])
                 # TODO: we should also define COMPONENTS names of each target for find_package() but
                 # not possible yet in CMakeDeps. See https://github.com/conan-io/conan/issues/10258
                 self.cpp_info.components[conan_component].set_property("cmake_target_name", cmake_target)
@@ -1646,3 +1704,56 @@ class OpenCVConan(ConanFile):
         self.cpp_info.set_property("cmake_build_modules", [self._module_vars_rel_path])
 
         add_components(self._opencv_modules)
+
+        if self.options.with_cuda:
+            self._add_cuda_requirements()
+
+    def _cuda_target(self, lib):
+        # Static variants as in OpenCV's contrib/modules/cudaarithm/CMakeLists.txt, except for NPP
+        # cuda_driver is always the shared library provided by the driver
+        if self.options.shared or self.settings.os == "Windows" or lib == "cuda_driver":
+            return f"CUDA::{lib}"
+        # The static NPP libraries need a device link step, which consumers that only
+        # enable C++ do not run (undefined reference to __cudaRegisterLinkedBinary_*)
+        if lib.startswith("npp"):
+            return f"CUDA::{lib}"
+        if lib == "cufft":
+            # From CUDA 13 on, OpenCV links the shared cuFFT even in static builds
+            if self._cuda_toolkit_version >= "13":
+                return "CUDA::cufft"
+            return "CUDA::cufft_static_nocallback"
+        return f"CUDA::{lib}_static"
+
+    def _add_cuda_requirements(self):
+        cuda_libs = {}  # component -> CUDA libraries it needs
+        for module, values in self._opencv_modules.items():
+            if not values.get("is_built") or "cuda_libs" not in values:
+                continue
+            # With world=True the code of most modules ends up inside opencv_world
+            in_world = self.options.world and values.get("is_part_of_world", True)
+            component = "opencv_world" if in_world else self._cmake_target(module)
+            libs = cuda_libs.setdefault(component, [])
+            libs.extend(lib for lib in values["cuda_libs"] if lib not in libs)
+
+            requires = self.cpp_info.components[component].requires
+            needed = []
+            if "cuda-toolkit" in self.dependencies.host:
+                needed.append("cuda-toolkit::cuda-toolkit")
+            if module == "dnn" and self._uses_cudnn:
+                if "cudnn" in self.dependencies.host:
+                    needed.append("cudnn::cudnn")
+                elif not self.options.shared:
+                    # platform_requires: consumers of the static library link the system cuDNN
+                    self.cpp_info.components[component].system_libs.append("cudnn")
+            requires.extend(r for r in needed if r not in requires)
+
+        for component, libs in cuda_libs.items():
+            self.cpp_info.components[component].set_property(
+                "cmake_extra_interface_libs", [self._cuda_target(lib) for lib in libs])
+
+        if "cuda-toolkit" not in self.dependencies.host:
+            # platform_requires: there is no package for any component to require
+            self.cpp_info.ignored_requires.append("cuda-toolkit")
+            self.cpp_info.set_property("cmake_extra_dependencies", ["CUDAToolkit"])
+        if self._uses_cudnn and "cudnn" not in self.dependencies.host:
+            self.cpp_info.ignored_requires.append("cudnn")
