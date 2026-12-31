@@ -1,12 +1,11 @@
 import os
-import textwrap
 
 from conan import ConanFile
 from conan.errors import ConanInvalidConfiguration
 from conan.tools.apple import is_apple_os
 from conan.tools.build import check_min_cppstd, stdcpp_library
 from conan.tools.cmake import CMake, CMakeDeps, CMakeToolchain, cmake_layout
-from conan.tools.files import copy, get, rm, save
+from conan.tools.files import copy, get, rm
 from conan.tools.scm import Version
 
 required_conan_version = ">=2.1"
@@ -57,7 +56,7 @@ class WhisperCppConan(ConanFile):
         "coreml_allow_fallback": False,
         "with_blas": False,
         "with_openvino": False,
-        "with_cuda": False,
+        "with_cuda": True,
         "with_vulkan": False,
     }
     package_type = "library"
@@ -77,20 +76,6 @@ class WhisperCppConan(ConanFile):
                 "msvc": "191",
             },
         }.get(self._min_cppstd, {})
-
-    @property
-    def _cuda_build_module(self):
-        # Adding this to the package info is necessary if we want consumers of whisper to link correctly when
-        # they activate the CUDA option. In the future, when we have a CUDA recipe this could be removed.
-        return textwrap.dedent("""\
-            find_dependency(CUDAToolkit REQUIRED)
-            if (WIN32)
-                # As of CUDA 12.3.1, Windows does not offer a static cublas library
-                target_link_libraries(whisper-cpp::whisper-cpp INTERFACE CUDA::cudart_static CUDA::cublas CUDA::cublasLt CUDA::cuda_driver)
-            else ()
-                target_link_libraries(whisper-cpp::whisper-cpp INTERFACE CUDA::cudart_static CUDA::cublas_static CUDA::cublasLt_static CUDA::cuda_driver)
-            endif()
-        """)
 
     def config_options(self):
         if is_apple_os(self):
@@ -132,9 +117,16 @@ class WhisperCppConan(ConanFile):
             self.requires("openvino/2023.2.0")
         if self.options.get_safe("with_vulkan"):
             self.requires("vulkan-loader/[>=1.3]")
+        if self.options.get_safe("with_cuda"):
+            # TODO: go back to <14 once cuda-toolkit 13.4 has the libcuda stub (user.cuda-toolkit:stub_driver_runtime),
+            # without it the test_package cannot run on machines with no NVIDIA driver, like CI
+            self.requires("cuda-toolkit/[>=12.0 <13.4]")
+
     def build_requirements(self):
         if self.options.get_safe("with_vulkan"):
             self.tool_requires("shaderc/[>=2025.3]")
+        if self.options.get_safe("with_cuda"):
+            self.tool_requires("cuda-toolkit/<host_version>")
 
     def layout(self):
         cmake_layout(self, src_folder="src")
@@ -215,40 +207,63 @@ class WhisperCppConan(ConanFile):
         rm(self, "*.cmake", self.package_folder, recursive=True)
         rm(self, "*.pc", self.package_folder, recursive=True)
         copy(self, "*", os.path.join(self.source_folder, "models"), os.path.join(self.package_folder, "res", "models"))
-        if self.options.get_safe("with_cuda") and not self.options.shared:
-            save(self, os.path.join(self.package_folder, "lib", "cmake", "whisper-cpp-cuda-static.cmake"), self._cuda_build_module)
 
     def package_info(self):
-        self.cpp_info.libs = ["whisper", "parakeet"]
-        self.cpp_info.libs.extend(["ggml", "ggml-base", "ggml-cpu"])
-        if self.options.get_safe("with_vulkan"):
-            self.cpp_info.libs.append("ggml-vulkan")
-            self.cpp_info.requires.append("vulkan-loader::vulkan-loader")
-        if self.options.get_safe("with_cuda"):
-            self.cpp_info.libs.append("ggml-cuda")
         self.cpp_info.resdirs = ["res"]
+
+        # One component per library, CMakeConfigDeps needs it to link the CUDA libraries
+        backends = ["cpu"]
+        if self.options.get_safe("with_cuda"):
+            backends.append("cuda")
+        if self.options.get_safe("with_vulkan"):
+            backends.append("vulkan")
+        if self.options.get_safe("with_blas"):
+            backends.append("blas")
+        if self.options.get_safe("metal"):
+            backends.append("metal")
+
+        self.cpp_info.components["ggml-base"].libs = ["ggml-base"]
         # Needed by C consumers linking the static libraries, e.g. ffmpeg
         libcxx = stdcpp_library(self)
         if not self.options.shared and libcxx:
-            self.cpp_info.system_libs.append(libcxx)
+            self.cpp_info.components["ggml-base"].system_libs.append(libcxx)
+        if self.settings.os in ("Linux", "FreeBSD"):
+            self.cpp_info.components["ggml-base"].system_libs.extend(["dl", "m", "pthread"])
 
+        for backend in backends:
+            self.cpp_info.components[f"ggml-{backend}"].libs = [f"ggml-{backend}"]
+            self.cpp_info.components[f"ggml-{backend}"].requires = ["ggml-base"]
+
+        self.cpp_info.components["ggml"].libs = ["ggml"]
+        self.cpp_info.components["ggml"].requires = [f"ggml-{backend}" for backend in backends]
+
+        for lib in ["whisper", "parakeet"]:
+            self.cpp_info.components[lib].libs = [lib]
+            self.cpp_info.components[lib].requires = ["ggml"]
+            self.cpp_info.components[lib].resdirs = ["res"]
+
+        if self.options.get_safe("with_cuda"):
+            self.cpp_info.components["ggml-cuda"].requires.append("cuda-toolkit::cuda-toolkit")
+            if self.options.shared:
+                # Without an NVIDIA driver, consumers need the libcuda stub from cuda-toolkit to link
+                cuda_libs = ["CUDA::cuda_driver"]
+            else:
+                # ggml-cuda is a static library, consumers have to link the CUDA libraries it uses
+                cuda_libs = ["CUDA::cudart", "CUDA::cublas", "CUDA::cublasLt", "CUDA::cuda_driver"]
+            self.cpp_info.set_property("cmake_extra_dependencies", ["CUDAToolkit"])
+            self.cpp_info.components["ggml-cuda"].set_property("cmake_extra_interface_libs", cuda_libs)
+        if self.options.get_safe("with_vulkan"):
+            self.cpp_info.components["ggml-vulkan"].requires.append("vulkan-loader::vulkan-loader")
         if self.options.get_safe("with_blas"):
-            self.cpp_info.libs.extend(["ggml-blas"])
+            self.cpp_info.components["ggml-blas"].requires.append("openblas::openblas")
         if self.options.get_safe("with_openvino"):
-            self.cpp_info.requires.append("openvino::Runtime")
+            self.cpp_info.components["whisper"].requires.append("openvino::Runtime")
 
         if is_apple_os(self):
             if not self.options.no_accelerate:
-                self.cpp_info.frameworks.append("Accelerate")
+                self.cpp_info.components["ggml-cpu"].frameworks.append("Accelerate")
             if self.options.with_coreml:
-                self.cpp_info.frameworks.append("CoreML")
+                self.cpp_info.components["whisper"].frameworks.append("CoreML")
             if self.options.get_safe("metal"):
-                self.cpp_info.frameworks.extend(["CoreFoundation", "Foundation", "Metal", "MetalKit"])
-                self.cpp_info.libs.extend(["ggml-metal"])
-        elif self.settings.os in ("Linux", "FreeBSD"):
-            self.cpp_info.system_libs.extend(["dl", "m", "pthread"])
-
-        if self.options.get_safe("with_cuda") and not self.options.shared:
-            self.cpp_info.builddirs.append(os.path.join("lib", "cmake"))
-            module_path = os.path.join("lib", "cmake", "whisper-cpp-cuda-static.cmake")
-            self.cpp_info.set_property("cmake_build_modules", [module_path])
+                self.cpp_info.components["ggml-metal"].frameworks.extend(
+                    ["CoreFoundation", "Foundation", "Metal", "MetalKit"])
