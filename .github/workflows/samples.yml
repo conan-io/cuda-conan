@@ -14,6 +14,7 @@ on:
           - libtorch
           - onnxruntime
           - llama-cpp
+          - whisper-cpp
         default: all
       os:
         description: Which OS(es) to build on
@@ -34,7 +35,7 @@ jobs:
     steps:
       - id: filter
         run: |
-          all='[{"name":"libtorch","version":"2.9.1"},{"name":"onnxruntime","version":"1.24.4"},{"name":"llama-cpp","version":"b6565"}]'
+          all='[{"name":"libtorch","version":"2.9.1"},{"name":"onnxruntime","version":"1.24.4"},{"name":"llama-cpp","version":"b6565"},{"name":"whisper-cpp","version":"1.9.6"}]'
           recipe="${{ github.event.inputs.recipe }}"
           if [ "$recipe" = "all" ]; then
             echo "recipes=$all" >> "$GITHUB_OUTPUT"

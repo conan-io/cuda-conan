@@ -84,6 +84,7 @@ The `samples/` folder contains reference implementations of recipes that make us
 - `libtorch`
 - `llama-cpp`
 - `onnxruntime`
+- `whisper-cpp`
 
 ### Documentation and tutorials
 
