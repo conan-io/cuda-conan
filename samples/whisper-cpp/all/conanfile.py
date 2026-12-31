@@ -118,9 +118,7 @@ class WhisperCppConan(ConanFile):
         if self.options.get_safe("with_vulkan"):
             self.requires("vulkan-loader/[>=1.3]")
         if self.options.get_safe("with_cuda"):
-            # TODO: go back to <14 once cuda-toolkit 13.4 has the libcuda stub (user.cuda-toolkit:stub_driver_runtime),
-            # without it the test_package cannot run on machines with no NVIDIA driver, like CI
-            self.requires("cuda-toolkit/[>=12.0 <13.4]")
+            self.requires("cuda-toolkit/[>=12.0 <14]")
 
     def build_requirements(self):
         if self.options.get_safe("with_vulkan"):
